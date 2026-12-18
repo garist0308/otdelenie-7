@@ -1,0 +1,14 @@
+{
+  "name": "otdelenie-7",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Браузерный хоррор в заброшенной больнице в эстетике 1998 года",
+  "scripts": {
+    "start": "node server.js",
+    "test": "playwright test",
+    "test:headed": "playwright test --headed"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}

@@ -40,8 +40,8 @@ export class Player {
 
   #buildFlashlight() {
     // Конус света от лица. Тени включены — именно они делают коридор страшным.
-    this.spot = new THREE.SpotLight(0xffe4b5, 70, 30, Math.PI / 6.0, 0.72, 1.6);
-    this.spot.castShadow = true;
+    this.spot = new THREE.SpotLight(0xffe4b5, 48, 32, Math.PI / 6.0, 0.7, 1.05);
+    this.spot.castShadow = new URLSearchParams(location.search).get('fast') !== '1';
     this.spot.shadow.mapSize.set(1024, 1024);
     this.spot.shadow.camera.near = 0.25;
     this.spot.shadow.camera.far = 30;
@@ -55,7 +55,7 @@ export class Player {
     this.spot.target = this.spotTarget;
 
     // Слабый подсвет вокруг игрока, чтобы не было абсолютной черноты под ногами
-    this.glow = new THREE.PointLight(0xaab08c, 4.5, 7, 1.7);
+    this.glow = new THREE.PointLight(0xaab08c, 1.6, 6, 1.0);
     this.camera.add(this.glow);
 
     this.#buildViewModel();
@@ -174,6 +174,23 @@ export class Player {
     flashlightClick();
   }
 
+  /**
+   * Расстояние до стены прямо по курсу, шагами по сетке.
+   * Нужно, чтобы фонарь не выжигал кадр, когда игрок уткнулся носом в стену:
+   * у физически корректного света яркость у поверхности уходит в бесконечность.
+   */
+  #wallAhead(maxDist = 2.6) {
+    const dx = -Math.sin(this.yaw);
+    const dz = -Math.cos(this.yaw);
+    const probe = new THREE.Vector3();
+    for (let d = 0.25; d <= maxDist; d += 0.25) {
+      probe.set(this.position.x + dx * d, 0, this.position.z + dz * d);
+      const t = this.level.worldToTile(probe);
+      if (this.level.isWall(t.x, t.y)) return d;
+    }
+    return maxDist;
+  }
+
   /** Насколько игрок заметен для монстра: свет и бег выдают */
   get visibilityFactor() {
     let v = 0.45;
@@ -264,8 +281,13 @@ export class Player {
     const flicker = this.battery < 0.25
       ? (0.45 + Math.random() * 0.55) * (Math.random() > 0.08 ? 1 : 0.15)
       : 0.92 + Math.random() * 0.08;
-    this.spot.intensity = this.flashlightOn ? 70 * flicker * (0.6 + this.battery * 0.4) : 0;
-    this.glow.intensity = this.flashlightOn ? 4.5 * flicker : 1.1;
+    // у самой стены луч гасим, иначе кадр уходит в белое
+    const ahead = this.#wallAhead();
+    const nearFade = Math.min(1, Math.max(0.16, (ahead - 0.35) / 1.9));
+    this.spot.intensity = this.flashlightOn
+      ? 48 * flicker * (0.6 + this.battery * 0.4) * nearFade
+      : 0;
+    this.glow.intensity = this.flashlightOn ? 1.6 * flicker * nearFade : 0.45;
 
     // --- камера
     this.camera.position.set(
