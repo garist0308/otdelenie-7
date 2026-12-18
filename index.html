@@ -25,6 +25,9 @@
     width: 100% !important;
     height: 100% !important;
     display: block;
+  }
+  /* жёсткие пиксели нужны только ретро-режиму */
+  body.retro-mode #game canvas {
     image-rendering: pixelated;
     image-rendering: crisp-edges;
   }
@@ -33,10 +36,12 @@
   #grain {
     position: fixed; inset: 0;
     pointer-events: none;
-    opacity: .14;
+    opacity: 0;
     mix-blend-mode: overlay;
     z-index: 5;
+    transition: opacity .3s;
   }
+  body.retro-mode #grain { opacity: .12; }
   #scanlines {
     position: fixed; inset: 0;
     pointer-events: none;
@@ -48,17 +53,20 @@
       rgba(0,0,0,.28) 3px,
       rgba(0,0,0,0) 4px
     );
-    opacity: .55;
+    opacity: 0;
   }
+  body.retro-mode #scanlines { opacity: .5; }
   #vignette {
     position: fixed; inset: 0;
     pointer-events: none;
     z-index: 7;
+    opacity: 0;
     background: radial-gradient(ellipse at center,
       rgba(0,0,0,0) 35%,
-      rgba(0,0,0,.55) 78%,
-      rgba(0,0,0,.95) 100%);
+      rgba(0,0,0,.5) 78%,
+      rgba(0,0,0,.92) 100%);
   }
+  body.retro-mode #vignette { opacity: 1; }
   #damage {
     position: fixed; inset: 0;
     pointer-events: none;
@@ -166,7 +174,41 @@
     letter-spacing: 1.5px;
   }
   .controls b { color: var(--bone); opacity: .9; }
-  .seedbox { margin-top: 26px; font-size: 12px; letter-spacing: 2px; opacity: .55; }
+  .toggle {
+    margin-top: 26px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: var(--bone);
+    opacity: .75;
+    cursor: pointer;
+    pointer-events: auto;
+    user-select: none;
+  }
+  .toggle:hover { opacity: 1; }
+  .toggle input {
+    appearance: none;
+    width: 38px; height: 18px;
+    border: 1px solid rgba(207,201,180,.5);
+    background: rgba(0,0,0,.6);
+    position: relative;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .toggle input::after {
+    content: '';
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 12px; height: 12px;
+    background: var(--bone);
+    transition: transform .15s, background .15s;
+  }
+  .toggle input:checked { border-color: var(--sick-green); background: rgba(125,143,106,.18); }
+  .toggle input:checked::after { transform: translateX(19px); background: var(--sick-green); }
+
+  .seedbox { margin-top: 20px; font-size: 12px; letter-spacing: 2px; opacity: .55; }
   .seedbox input {
     background: rgba(0,0,0,.6);
     border: 1px solid rgba(207,201,180,.35);
@@ -268,6 +310,12 @@
     <b>SHIFT</b> — бежать &nbsp;·&nbsp; <b>F</b> — фонарь &nbsp;·&nbsp; <b>ESC</b> — пауза<br>
     Собери <b>6 образцов крови</b> и вернись к выходу.
   </div>
+  <label class="toggle">
+    <input type="checkbox" id="retro-toggle">
+    <span>Ретро-режим 1998 года</span>
+  </label>
+  <div class="hint" style="margin-top:4px">Мыльные текстуры, дрожащая геометрия и развёртка ЭЛТ вместо современного света.</div>
+
   <div class="seedbox">
     КОД УРОВНЯ <input id="seed-input" maxlength="6" placeholder="случайно">
     <div class="hint">Один и тот же код — одна и та же больница. Скинь код другу, пройдите одинаковый уровень и сравните время.</div>
