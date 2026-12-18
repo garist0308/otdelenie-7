@@ -18,6 +18,11 @@ import {
 
 const TOTAL_SAMPLES = 6;
 
+// Облегчённый режим для автотестов: ?fast=1
+// В headless нет видеокарты, кадр считает процессор, и полная постобработка
+// с тенями даёт единицы кадров в секунду. На игру это не влияет.
+const FAST = new URLSearchParams(location.search).get('fast') === '1';
+
 const container = document.getElementById('game');
 
 // ---------- рендерер ----------
@@ -27,10 +32,10 @@ const renderer = new THREE.WebGLRenderer({
   // без этого кадр стирается сразу после показа и снять скриншот нельзя
   preserveDrawingBuffer: true,
 });
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !FAST;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.95;
+renderer.toneMappingExposure = 0.9;
 renderer.setClearColor(0x05070a);
 container.appendChild(renderer.domElement);
 
@@ -52,6 +57,7 @@ let panic = 0;
 
 /** В ретро-режиме кадр считается в низком разрешении и растягивается. */
 function renderScale() {
+  if (FAST) return 0.3;
   return retro ? 0.42 : Math.min(window.devicePixelRatio || 1, 1.5);
 }
 
@@ -83,9 +89,9 @@ function buildRun(theSeed) {
   scene.fog = new THREE.FogExp2(0x0a0f0d, retro ? 0.085 : 0.062);
 
   // Небо-земля вместо плоского ambient: потолок подсвечивает чуть холоднее пола
-  const hemi = new THREE.HemisphereLight(0x4a5648, 0x14160f, retro ? 1.6 : 0.55);
+  const hemi = new THREE.HemisphereLight(0x3c4840, 0x0d0f0a, retro ? 1.6 : 0.22);
   scene.add(hemi);
-  scene.add(new THREE.AmbientLight(0x2d3a30, retro ? 1.2 : 0.35));
+  scene.add(new THREE.AmbientLight(0x202c26, retro ? 1.2 : 0.14));
 
   level = new Level(seed, { retro });
   scene.add(level.group);
@@ -121,8 +127,8 @@ function buildRun(theSeed) {
   // --- лампы: четыре источника кочуют к ближайшим плафонам
   lampLights = [];
   for (let i = 0; i < 4; i++) {
-    const l = new THREE.PointLight(0xc8dca8, 0, 15, 1.7);
-    l.castShadow = i < 2;                    // тени от двух ближайших — хватает
+    const l = new THREE.PointLight(0xc8dca8, 0, 16, 1.2);
+    l.castShadow = !FAST && i < 2;           // тени от двух ближайших — хватает
     if (l.shadow) {
       l.shadow.mapSize.set(512, 512);
       l.shadow.bias = -0.002;
@@ -133,7 +139,7 @@ function buildRun(theSeed) {
   }
 
   if (postfx) postfx.dispose();
-  postfx = new PostFX(renderer, scene, camera, retro);
+  postfx = FAST ? null : new PostFX(renderer, scene, camera, retro);
 
   collected = 0;
   elapsed = 0;
@@ -282,7 +288,7 @@ function animate() {
       if (!n) { l.intensity = 0; return; }
       l.position.set(n.m.position.x, n.m.position.y - 0.1, n.m.position.z);
       const f = Math.random() > 0.035 ? (0.68 + Math.random() * 0.32) : 0.06;
-      l.intensity = 9.5 * f;
+      l.intensity = 6.5 * f;
       const panel = level.lampPanels[n.i];
       if (panel) panel.emissiveIntensity = 1.1 * f;
     });
