@@ -40,12 +40,13 @@ export class Player {
 
   #buildFlashlight() {
     // Конус света от лица. Тени включены — именно они делают коридор страшным.
-    this.spot = new THREE.SpotLight(0xffe9c0, 90, 30, Math.PI / 6.2, 0.65, 1.5);
+    this.spot = new THREE.SpotLight(0xffe4b5, 70, 30, Math.PI / 6.0, 0.72, 1.6);
     this.spot.castShadow = true;
-    this.spot.shadow.mapSize.set(512, 512);
-    this.spot.shadow.camera.near = 0.3;
-    this.spot.shadow.camera.far = 26;
-    this.spot.shadow.bias = -0.0022;
+    this.spot.shadow.mapSize.set(1024, 1024);
+    this.spot.shadow.camera.near = 0.25;
+    this.spot.shadow.camera.far = 30;
+    this.spot.shadow.bias = -0.0008;
+    this.spot.shadow.normalBias = 0.035;
     this.spotTarget = new THREE.Object3D();
     this.camera.add(this.spot);
     this.camera.add(this.spotTarget);
@@ -56,6 +57,55 @@ export class Player {
     // Слабый подсвет вокруг игрока, чтобы не было абсолютной черноты под ногами
     this.glow = new THREE.PointLight(0xaab08c, 4.5, 7, 1.7);
     this.camera.add(this.glow);
+
+    this.#buildViewModel();
+  }
+
+  /** Фонарь в руке: без него вид от первого лица выглядит пустым. */
+  #buildViewModel() {
+    const body = new THREE.MeshStandardMaterial({
+      color: 0x30332f, roughness: 0.55, metalness: 0.6,
+    });
+    const grip = new THREE.MeshStandardMaterial({ color: 0x1b1d1a, roughness: 0.95 });
+    const lens = new THREE.MeshStandardMaterial({
+      color: 0xfff0cc, emissive: 0xffe2a8, emissiveIntensity: 1.0, roughness: 0.3,
+    });
+
+    const g = new THREE.Group();
+
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.033, 0.2, 14), body);
+    tube.rotation.x = Math.PI / 2;
+    g.add(tube);
+
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.034, 0.075, 14), body);
+    head.rotation.x = Math.PI / 2;
+    head.position.z = -0.13;
+    g.add(head);
+
+    const glass = new THREE.Mesh(new THREE.CircleGeometry(0.045, 14), lens);
+    glass.position.z = -0.167;
+    glass.rotation.y = Math.PI;
+    g.add(glass);
+    this.lensMesh = glass;
+    this.lensMaterial = lens;
+
+    const knurl = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.055, 14), grip);
+    knurl.rotation.x = Math.PI / 2;
+    knurl.position.z = 0.03;
+    g.add(knurl);
+
+    // кисть руки, держащая фонарь
+    const hand = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.1, 4, 8), grip);
+    hand.rotation.set(Math.PI / 2.4, 0, 0.2);
+    hand.position.set(0.008, -0.04, 0.07);
+    g.add(hand);
+
+    g.position.set(0.21, -0.19, -0.33);
+    g.rotation.set(0.06, -0.12, 0.05);
+    g.renderOrder = 2;
+    this.viewModel = g;
+    this.viewModelHome = g.position.clone();
+    this.camera.add(g);
   }
 
   #bindInput() {
@@ -214,7 +264,7 @@ export class Player {
     const flicker = this.battery < 0.25
       ? (0.45 + Math.random() * 0.55) * (Math.random() > 0.08 ? 1 : 0.15)
       : 0.92 + Math.random() * 0.08;
-    this.spot.intensity = this.flashlightOn ? 90 * flicker * (0.6 + this.battery * 0.4) : 0;
+    this.spot.intensity = this.flashlightOn ? 70 * flicker * (0.6 + this.battery * 0.4) : 0;
     this.glow.intensity = this.flashlightOn ? 4.5 * flicker : 1.1;
 
     // --- камера
@@ -230,5 +280,24 @@ export class Player {
     this.camera.rotateZ(Math.sin(this.bobPhase * 0.5) * (this.isRunning ? 0.022 : 0.008));
 
     if (this.camera.position.y > WALL_H - 0.2) this.camera.position.y = WALL_H - 0.2;
+
+    this.#updateViewModel(dt, flicker);
+  }
+
+  /** Фонарь качается от ходьбы и отстаёт при повороте. */
+  #updateViewModel(dt, flicker) {
+    if (!this.viewModel) return;
+    const vm = this.viewModel;
+    const run = this.isRunning ? 1.6 : 1;
+    const amp = this.speedScalar > 0.2 ? 0.014 * run : 0.004;
+
+    vm.position.x = this.viewModelHome.x + Math.cos(this.bobPhase) * amp;
+    vm.position.y = this.viewModelHome.y + Math.sin(this.bobPhase * 2) * amp * 0.8;
+    vm.position.z = this.viewModelHome.z + Math.sin(this.bobPhase) * amp * 0.4;
+    vm.rotation.z = 0.05 + Math.sin(this.bobPhase) * 0.035 * run;
+    vm.rotation.x = 0.06 + Math.sin(this.bobPhase * 2) * 0.02;
+
+    vm.visible = this.flashlightOn || this.battery > 0;
+    this.lensMaterial.emissiveIntensity = this.flashlightOn ? 1.0 * flicker : 0.0;
   }
 }
