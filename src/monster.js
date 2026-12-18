@@ -1,21 +1,21 @@
-// Мутировавший врач. Белый халат читается в темноте как пятно — это и пугает.
-// Состояния: патруль -> подозрение -> погоня -> потерял.
+// Мутировавший врач.
+// Белый халат — единственное светлое пятно в коридоре, по нему его и узнают.
+// Состояния: патруль -> погоня -> поиск по последнему месту -> патруль.
 
 import * as THREE from 'three';
-import { TILE } from './level.js';
-import { coatTexture, headTexture, trousersTexture } from './textures.js';
-import { applyPsxJitter } from './psx.js';
+import { coatMaterialMaps, headMaterialMaps, faceTexture, buildMaterial } from './textures.js';
 import { growl } from './audio.js';
 
 const PATROL_SPEED = 1.5;
-const CHASE_SPEED = 3.45;      // чуть медленнее бегущего игрока — убежать можно
+const CHASE_SPEED = 3.45;      // чуть медленнее бегущего игрока: убежать можно
 const SIGHT_RANGE = 17;
 const CATCH_DIST = 1.15;
 
 export class Monster {
-  constructor(level, scene) {
+  constructor(level, scene, { retro = false } = {}) {
     this.level = level;
     this.scene = scene;
+    this.retro = retro;
 
     this.state = 'patrol';
     this.path = [];
@@ -25,6 +25,7 @@ export class Monster {
     this.growlTimer = 2;
     this.patrolIndex = 0;
     this.walkPhase = 0;
+    this.breath = 0;
 
     const s = level.monsterStart;
     this.position = level.tileToWorld(s.x, s.y);
@@ -36,61 +37,163 @@ export class Monster {
   }
 
   #buildBody() {
-    const coat = new THREE.MeshLambertMaterial({ map: coatTexture() });
-    const skin = new THREE.MeshLambertMaterial({ map: headTexture() });
-    const trousers = new THREE.MeshLambertMaterial({ map: trousersTexture() });
-    // через стрелку, иначе forEach подсунет индекс массива вторым аргументом
-    [coat, skin, trousers].forEach(m => applyPsxJitter(m));
+    const retro = this.retro;
+    const coat = buildMaterial(coatMaterialMaps(), { retro, normalScale: 0.8 });
+    const skin = buildMaterial(headMaterialMaps(), { retro, normalScale: 1.4 });
 
-    const g = new THREE.Group();
+    const trousers = retro
+      ? new THREE.MeshLambertMaterial({ color: 0x2b2f2c })
+      : new THREE.MeshStandardMaterial({ color: 0x2b2f2c, roughness: 0.95 });
+    const shoes = retro
+      ? new THREE.MeshLambertMaterial({ color: 0x15171a })
+      : new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.7 });
 
-    // халат — вытянутый, ниже колен
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.78, 1.25, 0.42), coat);
-    torso.position.y = 1.12;
-    torso.castShadow = true;
-    g.add(torso);
+    // лицо отдельной текстурой на передней грани головы
+    const faceMat = retro
+      ? new THREE.MeshLambertMaterial({ map: faceTexture() })
+      : new THREE.MeshStandardMaterial({ map: faceTexture(), roughness: 0.65 });
 
-    // голова
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.4), skin);
-    head.position.y = 1.96;
-    head.castShadow = true;
-    g.add(head);
+    const root = new THREE.Group();
 
-    // шея неестественно длинная — мутация
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.26, 0.16), skin);
-    neck.position.y = 1.72;
-    g.add(neck);
+    // --- таз и торс: сутулая осанка, корпус завален вперёд
+    this.hips = new THREE.Group();
+    this.hips.position.y = 0.92;
+    root.add(this.hips);
 
-    // руки: одна висит ниже другой
-    this.armL = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.95, 0.17), coat);
-    this.armL.position.set(-0.47, 1.18, 0);
-    this.armL.castShadow = true;
-    g.add(this.armL);
+    this.torso = new THREE.Group();
+    this.torso.rotation.x = 0.16;
+    this.hips.add(this.torso);
 
-    this.armR = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.22, 0.17), coat);
-    this.armR.position.set(0.47, 1.05, 0);
-    this.armR.castShadow = true;
-    g.add(this.armR);
+    const chest = new THREE.Mesh(roundedBox(0.52, 0.56, 0.3), coat);
+    chest.position.y = 0.3;
+    this.torso.add(chest);
 
-    // ноги
-    this.legL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.95, 0.22), trousers);
-    this.legL.position.set(-0.18, 0.48, 0);
-    g.add(this.legL);
+    const belly = new THREE.Mesh(roundedBox(0.46, 0.4, 0.27), coat);
+    belly.position.y = -0.06;
+    this.torso.add(belly);
 
-    this.legR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.95, 0.22), trousers);
-    this.legR.position.set(0.18, 0.48, 0);
-    g.add(this.legR);
+    // полы халата ниже колен
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.42, 0.72, 10, 1, true), coat,
+    );
+    skirt.position.y = -0.5;
+    skirt.material.side = THREE.DoubleSide;
+    this.torso.add(skirt);
 
-    // глаза светятся — видно, когда смотрит на тебя
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xd8e8c0 });
-    const eyeGeo = new THREE.BoxGeometry(0.07, 0.05, 0.03);
-    const eL = new THREE.Mesh(eyeGeo, eyeMat);
-    eL.position.set(-0.1, 1.99, -0.21);
-    const eR = new THREE.Mesh(eyeGeo, eyeMat);
-    eR.position.set(0.1, 1.99, -0.21);
-    g.add(eL, eR);
+    // плечи
+    for (const s of [-1, 1]) {
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), coat);
+      sh.position.set(s * 0.28, 0.5, 0);
+      this.torso.add(sh);
+    }
 
-    this.mesh = g;
+    // --- шея неестественно длинная
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.095, 0.3, 8), skin,
+    );
+    neck.position.y = 0.71;
+    this.torso.add(neck);
+
+    // --- голова вращается отдельно, чтобы смотреть на игрока
+    this.head = new THREE.Group();
+    this.head.position.y = 0.92;
+    this.torso.add(this.head);
+
+    const skull = new THREE.Mesh(
+      roundedBox(0.3, 0.36, 0.3),
+      [skin, skin, skin, skin, faceMat, skin],   // лицо — на передней грани
+    );
+    this.head.add(skull);
+
+    const jaw = new THREE.Mesh(roundedBox(0.22, 0.1, 0.22), skin);
+    jaw.position.set(0, -0.2, 0.02);
+    this.head.add(jaw);
+    this.jaw = jaw;
+
+    // глаза светятся — их видно раньше, чем силуэт
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe6f0c4 });
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), eyeMat);
+      eye.position.set(s * 0.055, 0.025, 0.152);
+      this.head.add(eye);
+    }
+
+    // --- руки: правая вытянута длиннее левой
+    const makeArm = (side, lower) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.3, 0.46, 0);
+      this.torso.add(shoulder);
+
+      const upper = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.058, 0.42, 7), coat,
+      );
+      upper.position.y = -0.21;
+      shoulder.add(upper);
+
+      const elbow = new THREE.Group();
+      elbow.position.y = -0.42;
+      shoulder.add(elbow);
+
+      const fore = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.042, lower, 7), coat,
+      );
+      fore.position.y = -lower / 2;
+      elbow.add(fore);
+
+      const hand = new THREE.Mesh(roundedBox(0.09, 0.14, 0.05), skin);
+      hand.position.y = -lower - 0.06;
+      elbow.add(hand);
+
+      // пальцы — четыре тонкие планки, слишком длинные для человека
+      for (let i = 0; i < 4; i++) {
+        const f = new THREE.Mesh(roundedBox(0.016, 0.13, 0.016), skin);
+        f.position.set(-0.03 + i * 0.02, -lower - 0.17, 0);
+        f.rotation.x = -0.2 - i * 0.05;
+        elbow.add(f);
+      }
+      return { shoulder, elbow };
+    };
+
+    this.armL = makeArm(-1, 0.40);
+    this.armR = makeArm(1, 0.52);
+
+    // --- ноги
+    const makeLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.14, 0, 0);
+      this.hips.add(hip);
+
+      const thigh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.07, 0.46, 7), trousers,
+      );
+      thigh.position.y = -0.23;
+      hip.add(thigh);
+
+      const knee = new THREE.Group();
+      knee.position.y = -0.46;
+      hip.add(knee);
+
+      const shin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.055, 0.42, 7), trousers,
+      );
+      shin.position.y = -0.21;
+      knee.add(shin);
+
+      const foot = new THREE.Mesh(roundedBox(0.1, 0.07, 0.24), shoes);
+      foot.position.set(0, -0.45, 0.06);
+      knee.add(foot);
+
+      return { hip, knee };
+    };
+
+    this.legL = makeLeg(-1);
+    this.legR = makeLeg(1);
+
+    root.traverse(o => {
+      if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+    });
+
+    this.mesh = root;
   }
 
   get tile() { return this.level.worldToTile(this.position); }
@@ -118,11 +221,9 @@ export class Monster {
     if (dist > range) return false;
     if (!this.level.hasLineOfSight(this.tile, this.level.worldToTile(player.position))) return false;
 
-    // поле зрения ~130 градусов, но вплотную чувствует и за спиной
-    if (dist < 3.2) return true;
+    if (dist < 3.2) return true;        // вплотную чувствует и за спиной
     const forward = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
-    const cos = forward.dot(toPlayer.normalize());
-    return cos > -0.35;
+    return forward.dot(toPlayer.normalize()) > -0.35;
   }
 
   update(dt, player) {
@@ -148,7 +249,7 @@ export class Monster {
       }
     }
 
-    // --- пересчёт маршрута
+    // --- маршрут
     this.repathTimer -= dt;
     if (this.repathTimer <= 0) {
       this.repathTimer = this.state === 'chase' ? 0.35 : 0.9;
@@ -159,41 +260,30 @@ export class Monster {
       }
     }
 
-    // --- движение по маршруту
+    // --- движение
     const speed = this.state === 'chase' ? CHASE_SPEED : PATROL_SPEED;
+    let moving = false;
     if (this.path.length && this.pathIndex < this.path.length) {
       const node = this.path[this.pathIndex];
       const target = this.level.tileToWorld(node.x, node.y);
       const delta = new THREE.Vector3().subVectors(target, this.position);
       delta.y = 0;
-      const d = delta.length();
-      if (d < 0.35) {
+      if (delta.length() < 0.35) {
         this.pathIndex++;
       } else {
         delta.normalize();
         this.position.addScaledVector(delta, speed * dt);
         const want = Math.atan2(delta.x, delta.z);
-        // плавный разворот
         let diff = want - this.facing;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         this.facing += diff * Math.min(1, dt * 7);
-        this.walkPhase += dt * (this.state === 'chase' ? 11 : 5.5);
+        this.walkPhase += dt * (this.state === 'chase' ? 9.5 : 4.6);
+        moving = true;
       }
     }
 
-    // --- анимация: шаги, качание рук, дрожь при погоне
-    const swing = Math.sin(this.walkPhase) * (this.state === 'chase' ? 0.85 : 0.4);
-    this.legL.rotation.x = swing;
-    this.legR.rotation.x = -swing;
-    this.armL.rotation.x = -swing * 0.55;
-    this.armR.rotation.x = swing * 0.55;
-    const twitch = this.state === 'chase' ? (Math.random() - 0.5) * 0.06 : 0;
-
-    this.mesh.position.copy(this.position);
-    this.mesh.position.y = Math.abs(Math.sin(this.walkPhase)) * 0.045;
-    this.mesh.rotation.y = this.facing + twitch;
-    this.mesh.rotation.z = twitch * 0.5;
+    this.#animate(dt, moving, toPlayer, dist);
 
     // --- рычание тем чаще, чем ближе
     this.growlTimer -= dt;
@@ -206,10 +296,71 @@ export class Monster {
       }
     }
 
-    return {
-      distance: dist,
-      caught: dist < CATCH_DIST,
-      chasing: this.state === 'chase',
-    };
+    return { distance: dist, caught: dist < CATCH_DIST, chasing: this.state === 'chase' };
   }
+
+  #animate(dt, moving, toPlayer, dist) {
+    const chasing = this.state === 'chase';
+    const swing = Math.sin(this.walkPhase);
+    const amp = moving ? (chasing ? 0.95 : 0.5) : 0.06;
+
+    // ноги: бедро качается, колено подгибается на выносе
+    this.legL.hip.rotation.x = swing * amp * 0.55;
+    this.legR.hip.rotation.x = -swing * amp * 0.55;
+    this.legL.knee.rotation.x = Math.max(0, -swing) * amp * 0.8;
+    this.legR.knee.rotation.x = Math.max(0, swing) * amp * 0.8;
+
+    // руки качаются в противофазе, при погоне тянутся вперёд
+    const reach = chasing ? -0.9 : 0;
+    this.armL.shoulder.rotation.x = -swing * amp * 0.45 + reach;
+    this.armR.shoulder.rotation.x = swing * amp * 0.45 + reach * 1.15;
+    this.armL.elbow.rotation.x = -0.25 - Math.abs(swing) * 0.2 + (chasing ? -0.5 : 0);
+    this.armR.elbow.rotation.x = -0.2 - Math.abs(swing) * 0.2 + (chasing ? -0.6 : 0);
+    this.armL.shoulder.rotation.z = 0.12;
+    this.armR.shoulder.rotation.z = -0.1;
+
+    // дыхание и подпрыгивание корпуса на шаге
+    this.breath += dt * (chasing ? 6.5 : 1.8);
+    const bob = moving ? Math.abs(Math.sin(this.walkPhase)) * (chasing ? 0.07 : 0.035) : 0;
+    this.hips.position.y = 0.92 + bob + Math.sin(this.breath) * 0.012;
+    this.torso.rotation.x = 0.16 + (chasing ? 0.22 : 0) + Math.sin(this.breath) * 0.02;
+    this.torso.rotation.z = moving ? Math.sin(this.walkPhase) * 0.05 : 0;
+
+    // челюсть отвисает при погоне
+    const jawOpen = chasing ? 0.35 + Math.abs(Math.sin(this.breath)) * 0.25 : 0.05;
+    this.jaw.rotation.x = jawOpen;
+    this.jaw.position.y = -0.2 - jawOpen * 0.06;
+
+    // голова поворачивается к игроку: самое неприятное, что он умеет
+    const want = Math.atan2(toPlayer.x, toPlayer.z) - this.facing;
+    let yaw = want;
+    while (yaw > Math.PI) yaw -= Math.PI * 2;
+    while (yaw < -Math.PI) yaw += Math.PI * 2;
+    const limit = chasing ? 1.4 : 0.8;
+    const track = dist < 20 ? Math.max(-limit, Math.min(limit, yaw)) : 0;
+    this.head.rotation.y += (track - this.head.rotation.y) * Math.min(1, dt * 5);
+    this.head.rotation.z = chasing ? Math.sin(this.breath * 0.7) * 0.12 : 0;
+
+    const twitch = chasing ? (Math.random() - 0.5) * 0.05 : 0;
+    this.mesh.position.copy(this.position);
+    this.mesh.rotation.y = this.facing + twitch;
+  }
+}
+
+/** Скошенная коробка: углы не бритвенно-острые, как у настоящей модели. */
+function roundedBox(w, h, d, bevel = 0.02) {
+  const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+  const pos = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const sx = Math.sign(v.x), sy = Math.sign(v.y), sz = Math.sign(v.z);
+    const corners = Math.abs(sx) + Math.abs(sy) + Math.abs(sz);
+    if (corners === 3) {
+      v.x -= sx * bevel; v.y -= sy * bevel; v.z -= sz * bevel;
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
 }

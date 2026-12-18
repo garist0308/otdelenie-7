@@ -1,6 +1,6 @@
 // Экраны, HUD, плёночное зерно, скример.
 
-import { jumpscareCanvas } from './textures.js';
+import { faceCanvas } from './textures.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -54,7 +54,7 @@ export function setDamage(v) {
 /** Скример: лицо на весь экран + тряска */
 export function playJumpscare() {
   ui.jumpscare.innerHTML = '';
-  const c = jumpscareCanvas(360, 360);
+  const c = buildScareFrame(560);
   ui.jumpscare.appendChild(c);
   ui.jumpscare.classList.add('on');
   // каждые 60 мс перерисовываем помехи — лицо «кипит»
@@ -73,6 +73,37 @@ export function playJumpscare() {
     ui.jumpscare.classList.remove('on');
     ui.jumpscare.innerHTML = '';
   };
+}
+
+/**
+ * Кадр скримера: лицо врача крупным планом, залитое кровавым светом.
+ * Берём ту же текстуру лица, что и на модели, — узнаётся мгновенно.
+ */
+function buildScareFrame(size) {
+  const face = faceCanvas(size);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d', { willReadFrequently: true });
+
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, size, size);
+  // лицо вплотную к камере — обрезаем края
+  g.drawImage(face, -size * 0.18, -size * 0.12, size * 1.36, size * 1.36);
+
+  // кровавый свет снизу и тьма по краям
+  const warm = g.createRadialGradient(size / 2, size * 0.75, 0, size / 2, size * 0.6, size * 0.8);
+  warm.addColorStop(0, 'rgba(150,20,14,0.42)');
+  warm.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = warm;
+  g.fillRect(0, 0, size, size);
+
+  const vig = g.createRadialGradient(size / 2, size / 2, size * 0.22, size / 2, size / 2, size * 0.62);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.95)');
+  g.fillStyle = vig;
+  g.fillRect(0, 0, size, size);
+
+  return c;
 }
 
 /** Плёночное зерно поверх кадра */
