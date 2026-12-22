@@ -5,6 +5,7 @@ import { Level } from './level.js';
 import { Player } from './player.js';
 import { Monster } from './monster.js';
 import { PostFX } from './postfx.js';
+import { DustMotes } from './volumetric.js';
 import { parseSeed, randomSeed } from './rng.js';
 import { applyPsxJitter } from './psx.js';
 import {
@@ -49,6 +50,8 @@ let elapsed = 0;
 let seed = randomSeed();
 let samples = [];
 let lampLights = [];
+let dust = null;
+const beamDir = new THREE.Vector3();   // куда смотрит фонарь, для пыли
 let heartTimer = 0;
 let scareTimer = 8;
 let clearJumpscare = null;
@@ -74,6 +77,7 @@ function resize() {
   renderer.setSize(Math.max(160, Math.round(w * scale)),
                    Math.max(120, Math.round(h * scale)), false);
   if (postfx) postfx.setSize(Math.round(w * scale), Math.round(h * scale), 1);
+  if (dust) dust.setViewport(h * scale, camera.fov);
 
   document.getElementById('game').classList.toggle('retro', retro);
 }
@@ -96,11 +100,18 @@ function buildRun(theSeed) {
   level = new Level(seed, { retro });
   scene.add(level.group);
 
-  player = new Player(camera, level, renderer.domElement);
+  // Взвесь в воздухе — часть современного вида: в 1998 году её не было,
+  // а в автотестах лишние прозрачные слои только жрут кадр.
+  const volumetric = !FAST && !retro;
+
+  player = new Player(camera, level, renderer.domElement, { volumetric });
   player.onUnlock = () => { if (state === 'playing') pause(); };
   scene.add(camera);
 
   monster = new Monster(level, scene, { retro });
+
+  // Пыль в воздухе — одна пачка частиц, которая всё время окружает игрока.
+  dust = volumetric ? new DustMotes(scene) : null;
 
   if (retro) {
     // дрожание вершин — только в ретро-режиме
@@ -247,6 +258,11 @@ function animate() {
   if (state === 'playing') {
     elapsed += dt;
     player.update(dt);
+
+    if (dust) {
+      camera.getWorldDirection(beamDir);
+      dust.update(dt, player.position, beamDir, player.beamPower);
+    }
 
     const info = monster.update(dt, player);
 

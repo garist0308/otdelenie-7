@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { TILE, WALL_H } from './level.js';
 import { footstep, flashlightClick } from './audio.js';
+import { FlashlightCone } from './volumetric.js';
 
 const EYE = 1.62;
 const RADIUS = 0.42;
@@ -10,8 +11,10 @@ const WALK = 2.9;
 const RUN = 5.2;
 const ACCEL = 14;
 
+const SPOT_ANGLE = Math.PI / 6.0;
+
 export class Player {
-  constructor(camera, level, domElement) {
+  constructor(camera, level, domElement, { volumetric = true } = {}) {
     this.camera = camera;
     this.level = level;
     this.dom = domElement;
@@ -33,14 +36,15 @@ export class Player {
     this.stepTimer = 0;
     this.isRunning = false;
     this.speedScalar = 0;
+    this.beamPower = 1;   // 0..1 — сколько света реально даёт фонарь сейчас
 
-    this.#buildFlashlight();
+    this.#buildFlashlight(volumetric);
     this.#bindInput();
   }
 
-  #buildFlashlight() {
+  #buildFlashlight(volumetric) {
     // Конус света от лица. Тени включены — именно они делают коридор страшным.
-    this.spot = new THREE.SpotLight(0xffe4b5, 48, 32, Math.PI / 6.0, 0.7, 1.05);
+    this.spot = new THREE.SpotLight(0xffe4b5, 48, 32, SPOT_ANGLE, 0.7, 1.05);
     this.spot.castShadow = new URLSearchParams(location.search).get('fast') !== '1';
     this.spot.shadow.mapSize.set(1024, 1024);
     this.spot.shadow.camera.near = 0.25;
@@ -57,6 +61,11 @@ export class Player {
     // Слабый подсвет вокруг игрока, чтобы не было абсолютной черноты под ногами
     this.glow = new THREE.PointLight(0xaab08c, 1.6, 6, 1.0);
     this.camera.add(this.glow);
+
+    // Видимая взвесь в луче: без неё фонарь светит «ниоткуда»
+    this.cone = volumetric
+      ? new FlashlightCone(this.camera, { halfAngle: SPOT_ANGLE })
+      : null;
 
     this.#buildViewModel();
   }
@@ -137,6 +146,7 @@ export class Player {
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('pointerlockchange', this.onLockChange);
+    if (this.cone) this.cone.dispose();
   }
 
   requestLock() {
@@ -288,6 +298,14 @@ export class Player {
       ? 48 * flicker * (0.6 + this.battery * 0.4) * nearFade
       : 0;
     this.glow.intensity = this.flashlightOn ? 1.6 * flicker * nearFade : 0.45;
+
+    // Тем же числом живут конус и пылинки: мерцание и садящаяся батарея
+    // должны гасить взвесь в воздухе ровно так же, как сам свет.
+    this.beamPower = this.flashlightOn
+      ? flicker * (0.45 + this.battery * 0.55)
+      : 0;
+    // у стены гасим луч вместе со светом, иначе он висит туманом перед носом
+    if (this.cone) this.cone.update(dt, this.beamPower * nearFade);
 
     // --- камера
     this.camera.position.set(
