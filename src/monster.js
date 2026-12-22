@@ -193,6 +193,9 @@ export class Monster {
       if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
     });
 
+    // в ретро-режиме шейдер материалов занят дрожанием вершин
+    if (!retro) addRimLight(root);
+
     this.mesh = root;
   }
 
@@ -345,6 +348,67 @@ export class Monster {
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.facing + twitch;
   }
+}
+
+const RIM_COLOR = new THREE.Color(0x86b4d6);
+const RIM_STRENGTH = 0.28;     // ниже порога блума: контур, а не неоновая вывеска
+
+/**
+ * Холодная кромка по силуэту. Без фонаря врача было видно только по глазам,
+ * и смерть казалась случайной; теперь в темноте читается фигура.
+ *
+ * Отдельный источник за спиной дал бы то же самое, но подсветил бы стены и
+ * выдавал бы врача из-за угла. Туман накладывается позже, поэтому вдали
+ * контур честно пропадает.
+ */
+function addRimLight(root) {
+  const materials = new Set();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (m.isMeshStandardMaterial) materials.add(m);
+    }
+
+    // У коробок нормаль одна на всю грань, и кромка загоралась бы гранью
+    // целиком. Для контура подмешиваем направление от центра — как у шара.
+    const { position, normal } = o.geometry.attributes;
+    const isBox = o.geometry.type === 'BoxGeometry';
+    const rim = new Float32Array(position.count * 3);
+    const n = new THREE.Vector3(), p = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      n.fromBufferAttribute(normal, i);
+      if (isBox) n.add(p.fromBufferAttribute(position, i).normalize());
+      n.normalize().toArray(rim, i * 3);
+    }
+    o.geometry.setAttribute('aRimNormal', new THREE.BufferAttribute(rim, 3));
+  });
+
+  for (const m of materials) m.onBeforeCompile = injectRim;
+}
+
+function injectRim(shader) {
+  shader.uniforms.uRimColor = { value: RIM_COLOR };
+  shader.uniforms.uRimStrength = { value: RIM_STRENGTH };
+
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {',
+      'attribute vec3 aRimNormal;\nvarying vec3 vRimNormal;\nvoid main() {')
+    .replace('#include <project_vertex>',
+      '#include <project_vertex>\nvRimNormal = normalMatrix * aRimNormal;');
+
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {',
+      'uniform vec3 uRimColor;\nuniform float uRimStrength;\nvarying vec3 vRimNormal;\nvoid main() {')
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        vec3 rimN = normalize(vRimNormal);
+        // полы халата двусторонние: изнутри нормаль смотрит от зрителя
+        if (!gl_FrontFacing) rimN = -rimN;
+        float rim = 1.0 - clamp(dot(rimN, normalize(vViewPosition)), 0.0, 1.0);
+        // сверху ярче: свет будто падает из-за спины, а не обводит фигуру
+        float fromAbove = 0.35 + 0.65 * smoothstep(-0.3, 0.8, rimN.y);
+        totalEmissiveRadiance += uRimColor * (pow(rim, 3.0) * fromAbove * uRimStrength);
+      }`);
 }
 
 /** Скошенная коробка: углы не бритвенно-острые, как у настоящей модели. */
