@@ -8,6 +8,44 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+
+/**
+ * Контактные тени: углы и стыки темнеют, и предметы перестают «висеть».
+ *
+ * Считаем в половинном разрешении: тень всё равно размытая, а пикселей
+ * вчетверо меньше — на интегрированной графике это решает.
+ */
+class ContactShadows extends GTAOPass {
+  constructor(scene, camera) {
+    super(scene, camera, 1, 1);
+    // радиус в метрах: полметра хватает на угол, больше — грязь по всей стене
+    this.updateGtaoMaterial({
+      radius: 0.5, distanceExponent: 1.5, thickness: 0.6, scale: 1.15, samples: 12,
+    });
+    this.updatePdMaterial({ samples: 8, radius: 4 });
+    this.blendIntensity = 0.85;
+  }
+
+  setSize(width, height) {
+    super.setSize(Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2)));
+  }
+
+  // Воздух в луче фонаря — не поверхность: в карту глубины его пускать нельзя
+  overrideVisibility() {
+    super.overrideVisibility();
+    this.scene.traverse(o => { if (o.userData.noAO) o.visible = false; });
+  }
+
+  // Проход рисует сцену второй раз ради нормалей. Карты теней при этом уже
+  // готовы, а пересчитывать их заново — удвоить самую дорогую часть кадра.
+  renderOverride(renderer, ...rest) {
+    const auto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    super.renderOverride(renderer, ...rest);
+    renderer.shadowMap.autoUpdate = auto;
+  }
+}
 
 /**
  * Финальный шейдер: цветокоррекция, хроматическая аберрация, виньетка,
@@ -101,6 +139,13 @@ export class PostFX {
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
 
+    // до блума: иначе затемнение легло бы и на само свечение.
+    // В 1998 году такого не было, поэтому ретро обходится без него.
+    if (!retro) {
+      this.ao = new ContactShadows(scene, camera);
+      this.composer.addPass(this.ao);
+    }
+
     // свечение ламп, таблички выхода и колб с кровью
     this.bloom = new UnrealBloomPass(
       new THREE.Vector2(1, 1),
@@ -146,6 +191,9 @@ export class PostFX {
   }
 
   dispose() {
+    // сам композитор буферы проходов не освобождает — без этого
+    // каждый перезапуск забега оставлял бы их в видеопамяти
+    for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
   }
 }
